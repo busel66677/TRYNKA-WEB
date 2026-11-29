@@ -92,6 +92,7 @@ export function createGameApi({ seats, stakes, validate, readPayload, json, admi
     const round = {
       id: ++sequence, table, status: 'playing', dealStartedAt: Date.now(),
       stake: stakes[table - 1], pot: stakes[table - 1] * players.length,
+      target: stakes[table - 1]*2, turnVersion: 1, maxTarget: stakes[table - 1]*100,
       players, turn: 0, turnEndsAt: Date.now() + TURN_MS,
       turnStartedAt: Date.now(),
       winners: [], payouts: [], actionLog: [], reason: null, finishedAt: null
@@ -122,6 +123,7 @@ export function createGameApi({ seats, stakes, validate, readPayload, json, admi
     round.turn = -1;
     round.reason = why;
     const active = surviving(round);
+    if (!active.length) { round.reason='Роздачу скасовано: усі вийшли'; round.winners=[]; round.payouts=[]; return; }
     const scores = active.map(p => ({ id: p.id, score: scoreHand(p.cards).value }));
     const best = Math.max(...scores.map(s => s.score));
     round.winners = scores.filter(s => s.score === best).map(s => s.id);
@@ -145,6 +147,21 @@ export function createGameApi({ seats, stakes, validate, readPayload, json, admi
     round.pot += amount;
     player.contributed += amount;
   }
+  function due(round,p) { return Math.max(0,round.target-p.contributed); }
+  function canRaise(round) { return round.target+round.stake<=round.maxTarget; }
+  function canReveal(round,p) { return surviving(round).every(other=>other===p||other.contributed>=round.target); }
+  function perform(round,p,action) {
+    p.acted=true;
+    if(action==='fold'){p.folded=true;recordAction(round,p,'fold');}
+    if(action==='call'||action==='reveal'){const amount=due(round,p);addContribution(round,p,amount);recordAction(round,p,action,amount);}
+    if(action==='raise'){
+      round.target+=round.stake;
+      const amount=due(round,p);addContribution(round,p,amount);
+      for(const other of surviving(round)) if(other!==p)other.acted=false;
+      recordAction(round,p,'raise',amount);
+    }
+    if(action==='reveal')finish(round,'Вскриття за вимогою гравця');else advance(round);
+  }
   function advance(round) {
     if (surviving(round).length <= 1) { finish(round, 'Залишився один гравець'); return; }
     for (let n = 1; n <= round.players.length; n++) {
@@ -152,6 +169,7 @@ export function createGameApi({ seats, stakes, validate, readPayload, json, admi
       const p = round.players[next];
       if (!p.folded && !p.acted) {
         round.turn = next;
+        round.turnVersion++;
         round.turnStartedAt = Date.now();
         round.turnEndsAt = Date.now() + TURN_MS;
         return;
@@ -177,20 +195,9 @@ export function createGameApi({ seats, stakes, validate, readPayload, json, admi
       return;
     }
     if (p.isBot && Date.now() - round.turnStartedAt >= BOT_THINK_MS) {
-      p.acted = true;
-      const strength = scoreHand(p.cards).value;
-      const roll = randomInt(100);
-      if (strength < 16 && roll < 12 && surviving(round).length > 2) {
-        p.folded = true;
-        recordAction(round,p,'fold',0);
-      } else if (strength >= 25 && roll < 24) {
-        addContribution(round,p,round.stake*2);
-        recordAction(round,p,'raise',round.stake*2);
-      } else {
-        addContribution(round,p,round.stake);
-        recordAction(round,p,'call',round.stake);
-      }
-      advance(round);
+      const strength=scoreHand(p.cards).value;
+      const roll=randomInt(100);
+      perform(round,p,strength<16&&roll<12&&surviving(round).length>2?'fold':strength>=25&&roll<24&&canRaise(round)?'raise':'call');
     }
   }
   function view(round, userId, table) {
@@ -199,7 +206,10 @@ export function createGameApi({ seats, stakes, validate, readPayload, json, admi
     const player = round.players[round.turn];
     return {
       table, status: round.status, roundId: round.id,
-      pot: round.pot, stake: round.stake, turnEndsAt: round.turnEndsAt,
+      pot: round.pot, stake: round.stake, target:round.target, turnVersion:round.turnVersion,
+      toCall: !finished&&player?.id===userId?due(round,player):null,
+      toRaise: !finished&&player?.id===userId&&canRaise(round)?due(round,player)+round.stake:null,
+      canReveal: !finished&&player?.id===userId&&canReveal(round,player), turnEndsAt: round.turnEndsAt,
       dealStartedAt: round.dealStartedAt, finishedAt: round.finishedAt,
       nextRoundAt: finished ? round.finishedAt + RESULT_HOLD_MS : null,
       reason: finished ? round.reason : null,
@@ -231,7 +241,11 @@ export function createGameApi({ seats, stakes, validate, readPayload, json, admi
     };
   }
 
-  return async function gameApi(req, res) {
+  function advanceAll(){
+    for(const [table,round] of rounds){tick(round);if(round.status==='finished'&&Date.now()>=round.finishedAt+RESTART_MS)rounds.delete(table);}
+    for(const table of readyByTable.keys())if(!rounds.has(table))maybeStartReady(table);
+  }
+  async function gameApi(req, res) {
     let data, user;
     try {
       data = await readPayload(req);
@@ -314,23 +328,12 @@ export function createGameApi({ seats, stakes, validate, readPayload, json, admi
     const me = round.players[round.turn];
     if (!me || me.id !== id) return json(res, 403, { error: 'Зараз не ваш хід' });
     if (me.folded || me.acted) return json(res, 409, { error: 'Хід уже зроблено' });
-    me.acted = true;
-    if (action === 'fold') {
-      me.folded = true;
-      recordAction(round,me,'fold');
-    }
-    if (action === 'call') {
-      addContribution(round,me,round.stake);
-      recordAction(round,me,'call',round.stake);
-    }
-    if (action === 'raise') {
-      addContribution(round,me,round.stake*2);
-      recordAction(round,me,'raise',round.stake*2);
-    }
-    if (action === 'reveal') {
-      recordAction(round,me,'reveal');
-      finish(round, 'Вскриття за вимогою гравця');
-    } else advance(round);
-    return json(res, 200, view(round, id, table));
-  };
+    if ((data.roundId!=null&&data.roundId!==round.id)||(data.turnVersion!=null&&data.turnVersion!==round.turnVersion))return json(res,409,{error:'Хід змінився. Оновлюємо стіл.'});
+    if(action==='raise'&&!canRaise(round))return json(res,409,{error:'Досягнуто ліміт підняття'});
+    if(action==='reveal'&&!canReveal(round,me))return json(res,409,{error:'Спочатку інші гравці мають зрівняти ставку'});
+    perform(round,me,action);
+    return json(res,200,view(round,id,table));
+  }
+  gameApi.tick=advanceAll;
+  return gameApi;
 }
