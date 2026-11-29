@@ -175,7 +175,7 @@
   function fingerprint(state){
     if(state.status==='waiting')return 'waiting:'+state.seated+':'+state.readyCount+':'+state.myReady+':'+(state.readySeats||[]).join(',')+':'+state.readyEndsAt;
     const players=(state.players||[]).map(p=>[p.seat,p.folded,p.acted,p.winner].join(':')).join('|');
-    return [state.table,state.roundId,state.status,state.turnSeat,state.turnVersion,state.myTurn,state.pot,players].join('/');
+    return [state.table,state.roundId,state.status,state.turnSeat,state.turnVersion,state.dealNo,state.myTurn,state.pot,state.trainingBalance,players].join('/');
   }
   function setSeatHighlights(state){
     const room=document.querySelector('#detail:not([hidden]) .room');
@@ -207,6 +207,7 @@
       const remaining=Number(snapshot.readyEndsAt||0)-Date.now();
       readyTimer.textContent=remaining>0?'Початок через '+Math.ceil(remaining/1000)+' с':'Збираємо гравців';
     }
+    if(snapshot.status==='tie'&&readyTimer){const remaining=Math.max(0,Math.ceil((snapshot.tieEndsAt-Date.now())/1000));readyTimer.textContent='Нова роздача через '+remaining+' с';}
     if(snapshot.status==='finished'&&finishButton){
       const remaining=Math.max(0,Math.ceil((Number(snapshot.nextRoundAt||0)-Date.now())/1000));
       finishButton.disabled=busy||remaining>0;
@@ -226,7 +227,7 @@
     const names=(data.players||[]).filter(p=>p.winner).map(p=>p.name);
     const winners=(data.payouts||[]).filter(w=>w.amount>0);
     const payoutText=winners.length
-      ?winners.map(w=>'🏆 '+w.name+' — '+Number(w.amount).toLocaleString('uk-UA')+' грн').join(' · ')
+      ?winners.map(w=>'🏆 '+w.name+' — '+Number(w.amount).toLocaleString('uk-UA')+' оч.').join(' · ')
       :names.length?'🏆 '+names.join(', '):'Карти відкрито';
     panel.append(node('div','tg-showdown-subtitle',payoutText));
     wrap.append(panel);
@@ -240,12 +241,21 @@
     timeText=null;timeFill=null;timeTrack=null;finishButton=null;readyTimer=null;
     const head=node('div','tg-round-head');
     head.append(node('span','','♠ РОЗДАЧА · '+(data.roundId||'—')));
-    head.append(node('span','tg-pot',data.status==='waiting'?'2–4 гравці':'Банк: '+Number(data.pot||0)+' грн'));
+    head.append(node('span','tg-pot',data.status==='waiting'?'2–4 гравці':'Банк: '+Number(data.pot||0)+' оч.'));
     panel.append(head);
     if(errorMessage)panel.append(node('p','tg-round-error',errorMessage));
     const title=node('div','tg-round-title'+(data.myTurn?' own-turn':''));
     const buttons=node('div','tg-round-buttons');
 
+    if(data.trainingBalance!=null)panel.append(node('p','tg-round-line','Ваші ігрові очки: '+Number(data.trainingBalance).toLocaleString('uk-UA')));
+    if(data.status==='tie'){
+      title.textContent='⚔ СВАРКА · однакова сила карт';panel.append(title);
+      const names=(data.players||[]).filter(p=>data.tieSeats?.includes(p.seat)).map(p=>p.name);
+      panel.append(node('p','tg-round-line','У сварці: '+names.join(', ')+' · банк збережено'));
+      readyTimer=node('div','tg-round-line','');panel.append(readyTimer);
+      if(data.canTieJoin)makeButton(buttons,'УВІЙТИ ЗА '+data.tieFee+' ОЧОК','tie_join',table);
+      panel.append(buttons);setSeatHighlights(data);clockUpdate();return;
+    }
     if(data.status==='waiting'){
       title.textContent='Готуємося до гри';
       panel.append(title);
@@ -259,7 +269,7 @@
       const start=makeButton(buttons,'🃏 Старт','start',table,{disabled:Number(data.seated)<2});
       start.classList.add('tg-secondary-button');
       panel.append(buttons);
-      panel.append(node('p','tg-round-note','Тестовий режим · без списання віртуальних грн'));
+      panel.append(node('p','tg-round-note','Безкоштовні ігрові очки · без реальних грошей'));
       setSeatHighlights(data);
       clockUpdate();
       return;
@@ -274,19 +284,19 @@
       timeText=node('strong','','30 с');clock.append(timeText);panel.append(clock);
       timeTrack=node('div','tg-time-track');timeFill=node('div','tg-time-fill');
       timeTrack.append(timeFill);panel.append(timeTrack);
-      panel.append(node('p','tg-round-line','Ставка: '+data.stake+' віртуальних грн · підсвічений гравець робить хід'));
+      panel.append(node('p','tg-round-line','Ставка: '+data.stake+' ігрових очок · підсвічений гравець робить хід'));
     }else{
       const winners=(data.players||[]).filter(p=>p.winner).map(p=>p.name);
       const awards=(data.payouts||[]).filter(w=>w.amount>0);
-      title.textContent=awards.length
-        ?'🏆 '+awards.map(w=>w.name+' — '+Number(w.amount).toLocaleString('uk-UA')+' грн').join(' · ')
+      title.textContent=data.cancelled?'Роздачу скасовано · внески повернуто':awards.length
+        ?'🏆 '+awards.map(w=>w.name+' — '+Number(w.amount).toLocaleString('uk-UA')+' оч.').join(' · ')
         :winners.length?'🏆 Переможець: '+winners.join(', '):'Роздачу завершено';
       panel.append(title);
       panel.append(node('p','tg-round-line',data.reason||'Вскриття карт'));
     }
 
     if(data.status==='playing'){
-      const mine=(data.players||[]).find(p=>Array.isArray(p.cards));
+      const mine=(data.players||[]).find(p=>p.isMe===true&&!p.folded);
       const own=node('div','tg-own-hand');
       const ownLabel=node('div','tg-own-label');
       ownLabel.append(node('b','','МОЇ КАРТИ'));
@@ -314,7 +324,7 @@
     }
 
     if(data.status==='playing'&&data.myTurn){
-      makeButton(buttons,'ДАВ '+(data.toCall??data.stake),'call',table);
+      makeButton(buttons,'ДАВ '+(data.toCall??data.stake),'call',table,{disabled:data.canCall===false});
       makeButton(buttons,'ПІДНЯТИ '+(data.toRaise??''),'raise',table,{disabled:data.toRaise===null});
       makeButton(buttons,'ВСКРИТИСЯ','reveal',table,{disabled:data.canReveal===false});
       makeButton(buttons,'ВПАВ','fold',table,{danger:true});
@@ -324,7 +334,7 @@
       finishButton.classList.add('tg-next-button');
       panel.append(buttons);
     }
-    panel.append(node('p','tg-round-note','Тестова партія: віртуальні грн не списуються та не нараховуються.'));
+    panel.append(node('p','tg-round-note',data.practice?'Тренування з ботом: баланс не змінюється.':'Безкоштовні ігрові очки. Не гроші, без обміну та виведення.'));
     setSeatHighlights(data);
     clockUpdate();
     // The v133 table showdown stays on-screen, rather than a 4-second disappearing toast.
@@ -333,13 +343,14 @@
   function applyState(table,data){
     if(currentTable()!==table)return;
     const key=fingerprint(data);
-    const newRound=data.status!=='waiting'&&(String(data.roundId)!==lastRound||snapshotTable!==table);
+    const newRound=data.status!=='waiting'&&(String(data.roundId)+':'+String(data.dealNo||1)!==lastRound||snapshotTable!==table);
     const dealAge=Date.now()-Number(data.dealStartedAt||0);
     const animateDeal=newRound&&data.status==='playing'&&dealAge>=0&&dealAge<5500;
     const animateReveal=data.status==='finished'&&(lastStatus==='playing'||(newRound&&Date.now()-Number(data.finishedAt||0)<4000));
     const showWinner=animateReveal;
     snapshot=data;snapshotTable=table;
-    if(newRound){lastRound=String(data.roundId);peekOffsets.clear();}
+    if(data.trainingBalance!=null)window.trynkaUpdateTrainingBalance?.(data.trainingBalance);
+    if(newRound){lastRound=String(data.roundId)+':'+String(data.dealNo||1);peekOffsets.clear();}
     // Repaint only when something actually changed; a 1.3s network poll must never restart animation.
     if(key!==lastKey||!document.querySelector('#detail:not([hidden]) .room .tg-round')){
       render(table,data,{animateDeal,animateReveal,showWinner});
