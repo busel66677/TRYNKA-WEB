@@ -87,7 +87,7 @@
       ?shown.filter(p=>Number(p.seat)===Number(state.lastPlayerSeat))
       :shown;
     for(const p of display){
-      const own=Number(p.seat)===me;
+      const own=p.isMe===true;
       const row=node('div','tg-reveal-row'+(p.winner?' is-winner':'')+(own?' is-mine':'')+(p.folded?' is-folded':''));
       const info=node('div','tg-reveal-info');
       info.append(node('b','tg-reveal-name',own?'ВИ':short(p.name,16)));
@@ -103,6 +103,13 @@
       list.append(row);
     }
     board.append(list);
+    const ownPlayer=players.find(p=>p.isMe===true);
+    if(ownPlayer?.result&&!ownPlayer.revealed){
+      const personal=node('div','tg-reveal-note','Ваш результат: '+ownPlayer.result+(ownPlayer.folded?' · Впали':''));
+      personal.style.cssText='color:#e3f5cb;font-weight:850;text-align:center';
+      board.append(personal);
+    }
+    window.trynkaRecordRound?.(state);
     if(lastStanding){
       board.append(node('div','tg-reveal-note','Усі інші гравці впали · карти переможця відкрито для всіх'));
     }
