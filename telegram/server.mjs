@@ -15,7 +15,7 @@ const seats=new Map();
 function cleanup(){
  const now=Date.now();
  // Human presence is authoritative. Temporary bots follow their owner.
- for(const [id,p] of seats) if(!p.isBot&&now-p.lastSeen>90000)seats.delete(id);
+ for(const [id,p] of seats) if(!p.isBot&&now-p.lastSeen>120000)seats.delete(id);
  for(const [id,p] of seats) if(p.isBot && (!seats.has(p.ownerId)||seats.get(p.ownerId)?.table!==p.table))seats.delete(id);
 }
 function players(table){cleanup();return [...seats.entries()].filter(([id,x])=>x.table===table).map(([id,x])=>({seat:x.seat,name:x.name,photo:x.photo||null,isBot:x.isBot===true})).sort((a,b)=>a.seat-b.seat)}
@@ -43,7 +43,7 @@ async function tablePresence(req,res){
   const used=new Set([...seats.entries()].filter(([uid,x])=>uid!==id&&x.table===table).map(([uid,x])=>x.seat));
   const seat=existing?.table===table?existing.seat:Array.from({length:11},(_,i)=>i+1).find(n=>!used.has(n));
   if(!seat)return json(res,409,{error:'Table full',tables:counts()});
-  seats.set(id,{table,seat,name:user.id===ADMIN_TELEGRAM_ID?'👑 Адмін':String(user.first_name||user.username||'Гравець').slice(0,22),photo:typeof user.photo_url==='string'&&user.photo_url.startsWith('https://')?user.photo_url:null,lastSeen:Date.now()});
+  seats.set(id,{table,seat,name:user.id===ADMIN_TELEGRAM_ID?'👑 Адмін':String(user.first_name||user.username||'Гравець').slice(0,22),photo:user.id!==ADMIN_TELEGRAM_ID&&typeof user.photo_url==='string'&&user.photo_url.startsWith('https://')?user.photo_url:null,lastSeen:Date.now()});
   return json(res,200,{tables:counts(),joined:table,seat,players:players(table)});
  }catch(e){return json(res,401,{error:'Telegram verification failed'})}
 }
@@ -133,11 +133,13 @@ async function referralApi(req,res){
  }catch(e){return json(res,400,{error:'Реферальні дані тимчасово недоступні'})}
 }
 const gameApi = createGameApi({ seats, stakes, validate: validateTelegram, readPayload, json, adminId: ADMIN_TELEGRAM_ID });
+const gameTicker=setInterval(()=>{cleanup();gameApi.tick();},500);
+gameTicker.unref();
 const chatApi = createChatApi({ readPayload, json, validate: validateTelegram, sb, adminId: ADMIN_TELEGRAM_ID });
 http.createServer(async (req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
-  if(req.url?.split('?')[0] === '/health') { res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({ok:true,app:'trynka-telegram',mode:'frontend-preview'})); }
+  if(req.url?.split('?')[0] === '/health') { res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({ok:true,app:'trynka-telegram',mode:'virtual-training',version:136})); }
   if(req.url?.split('?')[0] === '/api/telegram-auth' && req.method === 'POST') return telegramAuth(req,res);
   if(req.url?.split('?')[0] === '/api/account' && req.method === 'POST') return accountInfo(req,res);
   if(req.url?.split('?')[0] === '/api/referrals' && req.method === 'POST') return referralApi(req,res);
