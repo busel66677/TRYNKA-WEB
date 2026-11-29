@@ -45,3 +45,10 @@ test('training balance cannot be overdrawn; bot rounds do not change points',asy
  const v=(await act(1,'start')).body;assert.equal(v.practice,true);assert.equal(v.trainingBalance,5);
  await act(1,'fold');assert.equal((await act(1,'account')).body.balance,5);
 });
+
+import {readFileSync} from 'node:fs';
+import {Script} from 'node:vm';
+test('inline Telegram app JavaScript compiles',()=>{
+ const html=readFileSync(new URL('../telegram/standalone.html',import.meta.url),'utf8');
+ for(const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g))assert.doesNotThrow(()=>new Script(match[1]));
+});
