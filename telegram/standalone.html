@@ -318,7 +318,7 @@ async function showReferrals(){
  try{
   const data=await apiPost('/api/referrals',{startParam:tg?.initDataUnsafe?.start_param||new URLSearchParams(location.search).get('tgWebAppStartParam')||''});
   list.replaceChildren();
-  const stats=document.createElement('div');stats.className='ref-stats';stats.textContent='Запрошено: '+data.invited+;list.append(stats);
+  const stats=document.createElement('div');stats.className='ref-stats';stats.textContent='Запрошено: '+data.invited;list.append(stats);
   const field=document.createElement('input');field.value=data.link;field.readOnly=true;list.append(field);
   const copy=document.createElement('button');copy.className='admin-button';copy.textContent='📋 Скопіювати посилання';copy.onclick=async()=>{try{await navigator.clipboard.writeText(data.link);copy.textContent='✓ Скопійовано'}catch(e){tg?.showAlert?.('Утримуйте посилання, щоб скопіювати')}};list.append(copy);
   const share=document.createElement('button');share.className='admin-button';share.textContent='↗ Поділитися в Telegram';share.onclick=()=>tg?.openTelegramLink?.('https://t.me/share/url?url='+encodeURIComponent(data.link)+'&text='+encodeURIComponent('Приєднуйся до Триньки!'));list.append(share);
