@@ -2,13 +2,13 @@
    Server-sourced contribution totals only; playing and folded players both retain amounts. */
 (() => {
   'use strict';
-  const money=n=>Math.max(0,Math.round(Number(n)||0)).toLocaleString('uk-UA')+' грн';
+  const money=n=>Math.max(0,Math.round(Number(n)||0)).toLocaleString('uk-UA')+' оч.';
   function update(state){
     const room=document.querySelector('#detail:not([hidden]) .room');
     if(!room)return;
     room.classList.remove('tg-show-bank','tg-bank-finished');
     room.querySelector('.tg-bank-hud')?.remove();
-    const active=state && (state.status==='playing'||state.status==='finished');
+    const active=state && (state.status==='playing'||state.status==='finished'||state.status==='tie');
     const players=active&&Array.isArray(state.players)?state.players:[];
     for(const seatElement of room.querySelectorAll('.seat')){
       const seatNumber=Number(seatElement.dataset.seat);
