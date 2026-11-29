@@ -45,3 +45,9 @@ Next: integrate durable gameplay state, full betting-round/raise rules and the a
 - Active player's table avatar and row glow in gold; the 30-second timer ticks locally between authoritative API polls.
 - On showdown, cards flip and a winner banner appears briefly (approximately four seconds); a new round can be started after the server cooldown.
 - Reduced-motion user preferences disable decorative animations. Existing table panels survive presence heartbeats to avoid flicker.
+
+## v137 free training mode
+- New training accounts receive 10,000 non-purchasable, non-transferable, non-redeemable points. Existing profile balances are untouched. Bot practice does not debit or credit the training balance.
+- The single Railway service persists seats, active cards, timers, ready state, points and the latest 30 rounds per account in the protected `telegram_training_state` snapshot. Apply `telegram/schema-training-v137.sql` before deployment. The service-role-only REST write checks the revision; failed/conflicting commits do not acknowledge a successful move. Keep a single replica; this design is for small-scale play, not yet a high-load or monetary ledger.
+- Tied strongest players enter a five-second re-deal; other original participants still seated may re-enter for half the initial tie bank (rounded up). The bank carries forward. A maximum of five re-deals avoids a stuck game; subsequent ties split the bank. If everyone leaves, contributions are refunded. Server restart restores the saved state; elapsed deadlines are applied on resume.
+- The lobby displays the new training balance and server-side history; no cash conversion or deposits. The old admin profile balance controls are separate.
