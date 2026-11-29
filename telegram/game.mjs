@@ -230,7 +230,7 @@ export function createGameApi({ seats, stakes, validate, readPayload, json, admi
       myScore:!finished&&round.players.some(p=>p.id===userId)
         ?scoreHand(round.players.find(p=>p.id===userId).cards).label:null,
       players: round.players.map(p => ({
-        seat: p.seat, name: p.name, isBot: p.isBot, folded: p.folded, acted: p.acted,
+        seat: p.seat, name: p.name, isBot: p.isBot, isMe:p.id===userId, folded: p.folded, acted: p.acted,
         contributed:p.contributed, lastAction:p.lastAction,
         won:finished?(round.payouts.find(w=>w.seat===p.seat)?.amount||0):0,
         cards: (p.id === userId || (finished && !p.folded)) ? p.cards : null,
