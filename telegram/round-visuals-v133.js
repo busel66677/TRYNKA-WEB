@@ -2,7 +2,7 @@
    Reads server-authoritative states only. Opponent cards/scores are NEVER revealed in play. */
 (() => {
   'use strict';
-  const money=n=>Number(n||0).toLocaleString('uk-UA')+' грн';
+  const money=n=>Number(n||0).toLocaleString('uk-UA')+' оч.';
   const short=(s,n=18)=>{
     const text=String(s||'Гравець');
     return text.length>n?text.slice(0,n-1)+'…':text;
@@ -66,7 +66,8 @@
     const winners=(state.payouts||[]).filter(w=>Number(w.amount)>0);
     const players=Array.isArray(state.players)?state.players:[];
     const findWinner=w=>players.find(p=>Number(p.seat)===Number(w.seat));
-    if(winners.length===1){
+    if(state.cancelled){board.append(node('div','tg-reveal-winner','Роздачу скасовано'));board.append(node('div','tg-reveal-note','Внески повернуто'));}
+    else if(winners.length===1){
       const w=winners[0],p=findWinner(w);
       board.append(node('div','tg-reveal-winner','🏆 ПЕРЕМІГ: '+short(w.name,19)));
       board.append(node('div','tg-reveal-winning-score','Результат: '+String(p?.result||'—')));
@@ -113,7 +114,7 @@
     if(lastStanding){
       board.append(node('div','tg-reveal-note','Усі інші гравці впали · карти переможця відкрито для всіх'));
     }
-    board.append(node('div','tg-reveal-bank','Банк: '+money(state.pot)+' · тестова гра'));
+    board.append(node('div','tg-reveal-bank','Банк: '+money(state.pot)+(state.practice?' · тренування':' · ігрові очки')));
     wrap.append(board);
   }
 
@@ -182,7 +183,7 @@
     const room=clearIfNotPlaying();
     if(!room||!state||state.status==='waiting'){
       const previous=room?.querySelector('.tg-reveal-board');
-      previous?.remove();
+      previous?.remove();room?.querySelector('.tg-live-bank')?.remove();
       room?.classList.remove('tg-reveal-active','tg-dealing');
       if(state?.status==='waiting'){lastDealKey='';lastRevealKey='';}
       return;
@@ -190,11 +191,17 @@
     // No score overlay during play; show the decisive score at the end.
     room.querySelector('.tg-my-points')?.remove();
     renderShowdown(state,room,opts);
+    const wrap=room.querySelector('.felt-wrap');
+    let badge=wrap?.querySelector('.tg-live-bank');
+    if(state.status==='playing'||state.status==='tie'){
+      if(wrap&&!badge){badge=node('div','tg-live-bank');badge.style.cssText='position:absolute;left:50%;top:48%;transform:translate(-50%,-50%);z-index:8;pointer-events:none;text-align:center;border:1px solid #d6b66c;border-radius:12px;background:#092e20e8;padding:7px 14px;color:#ffe9b0;font-weight:900;white-space:nowrap;font-size:clamp(12px,3vw,16px)';wrap.append(badge);}
+      if(badge)badge.textContent=(state.status==='tie'?'⚔ СВАРКА · ':'БАНК · ')+money(state.pot);
+    }else badge?.remove();
     if(state.status==='finished'){
       room.querySelectorAll('.tg-dealing-back,.tg-deal-deck').forEach(el=>el.remove());
       room.classList.remove('tg-dealing');
     }
-    const dealKey=String(state.table)+':'+String(state.roundId);
+    const dealKey=String(state.table)+':'+String(state.roundId)+':'+String(state.dealNo||1);
     // The actual server deal time, not a poll, triggers the visual flight.
     const age=Date.now()-Number(state.dealStartedAt||0);
     if(state.status==='playing'&&opts.animateDeal&&age>=0&&age<4200&&lastDealKey!==dealKey){
