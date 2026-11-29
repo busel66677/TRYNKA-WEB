@@ -160,9 +160,9 @@
     button.type='button';button.disabled=Boolean(disabled);
     button.onclick=async()=>{
       if(busy||button.disabled)return;
-      busy=true;button.disabled=true;
+      busy=true;requestSeq++;button.disabled=true;
       try{
-        const state=await apiPost('/api/game',{action,table});
+        const state=await apiPost('/api/game',{action,table,roundId:snapshot?.roundId,turnVersion:snapshot?.turnVersion});
         if(currentTable()!==table)return;
         errorMessage='';
         applyState(table,state);
@@ -175,7 +175,7 @@
   function fingerprint(state){
     if(state.status==='waiting')return 'waiting:'+state.seated+':'+state.readyCount+':'+state.myReady+':'+(state.readySeats||[]).join(',')+':'+state.readyEndsAt;
     const players=(state.players||[]).map(p=>[p.seat,p.folded,p.acted,p.winner].join(':')).join('|');
-    return [state.roundId,state.status,state.turnSeat,state.myTurn,state.pot,players].join('/');
+    return [state.table,state.roundId,state.status,state.turnSeat,state.turnVersion,state.myTurn,state.pot,players].join('/');
   }
   function setSeatHighlights(state){
     const room=document.querySelector('#detail:not([hidden]) .room');
@@ -314,9 +314,9 @@
     }
 
     if(data.status==='playing'&&data.myTurn){
-      makeButton(buttons,'ДАВ','call',table);
-      makeButton(buttons,'ПІДНЯТИ','raise',table);
-      makeButton(buttons,'ВСКРИТИСЯ','reveal',table);
+      makeButton(buttons,'ДАВ '+(data.toCall??data.stake),'call',table);
+      makeButton(buttons,'ПІДНЯТИ '+(data.toRaise??''),'raise',table,{disabled:data.toRaise===null});
+      makeButton(buttons,'ВСКРИТИСЯ','reveal',table,{disabled:data.canReveal===false});
       makeButton(buttons,'ВПАВ','fold',table,{danger:true});
       panel.append(buttons);
     }else if(data.status==='finished'){
@@ -333,7 +333,7 @@
   function applyState(table,data){
     if(currentTable()!==table)return;
     const key=fingerprint(data);
-    const newRound=data.status!=='waiting'&&String(data.roundId)!==lastRound;
+    const newRound=data.status!=='waiting'&&(String(data.roundId)!==lastRound||snapshotTable!==table);
     const dealAge=Date.now()-Number(data.dealStartedAt||0);
     const animateDeal=newRound&&data.status==='playing'&&dealAge>=0&&dealAge<5500;
     const animateReveal=data.status==='finished'&&(lastStatus==='playing'||(newRound&&Date.now()-Number(data.finishedAt||0)<4000));
@@ -366,11 +366,13 @@
     inFlight=true;const seq=++requestSeq;
     try{
       const state=await apiPost('/api/game',{action:'state',table});
-      if(seq===requestSeq&&currentTable()===table){
+      if(seq===requestSeq&&currentTable()===table&&!busy){
         errorMessage='';
+        document.querySelector('.tg-round-error')?.remove();
         applyState(table,state);
       }
     }catch(e){
+      if(seq!==requestSeq||currentTable()!==table)return;
       errorMessage=e.message||'Не вдалося оновити гру';
       const panel=panelFor(table);
       if(panel&&!panel.querySelector('.tg-round-error'))panel.prepend(node('p','tg-round-error',errorMessage));
