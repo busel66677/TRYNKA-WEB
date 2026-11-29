@@ -18,9 +18,9 @@ function cleanup(){
  for(const [id,p] of seats) if(!p.isBot&&now-p.lastSeen>120000)seats.delete(id);
  for(const [id,p] of seats) if(p.isBot && (!seats.has(p.ownerId)||seats.get(p.ownerId)?.table!==p.table))seats.delete(id);
 }
-function players(table){cleanup();return [...seats.entries()].filter(([id,x])=>x.table===table).map(([id,x])=>({seat:x.seat,name:x.name,photo:x.photo||null,isBot:x.isBot===true})).sort((a,b)=>a.seat-b.seat)}
-function counts(){cleanup();return stakes.map((stake,i)=>({id:i+1,stake,maxBet:stake*100,capacity:11,occupied:[...seats.values()].filter(x=>x.table===i+1).length}))}
-function json(res,code,body){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body))}
+function players(table){return [...seats.entries()].filter(([id,x])=>x.table===table).map(([id,x])=>({seat:x.seat,name:x.name,photo:x.photo||null,isBot:x.isBot===true})).sort((a,b)=>a.seat-b.seat)}
+function counts(){return stakes.map((stake,i)=>({id:i+1,stake,maxBet:stake*100,capacity:11,occupied:[...seats.values()].filter(x=>x.table===i+1).length}))}
+function json(res,code,body){if(res.capture)return res.capture(code,body);res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body))}
 async function tablePresence(req,res){
  let raw='';try{
   for await(const chunk of req){raw+=chunk;if(raw.length>12000)return json(res,413,{error:'Too large'})}
@@ -77,7 +77,6 @@ async function adminApi(req,res){
   const data=await readPayload(req),user=validateTelegram(data.initData,process.env.TELEGRAM_BOT_TOKEN||'');
   if(user.id!==ADMIN_TELEGRAM_ID)return json(res,403,{error:'Доступ лише адміністратору'});
   if(data.action==='stats'){
-    cleanup();
     const [authUsers,profiles]=await Promise.all([
       sb('/auth/v1/admin/users?per_page=1000'),
       sb('/rest/v1/profiles?select=id,nickname,chips&order=created_at.desc&limit=100')
@@ -132,22 +131,57 @@ async function referralApi(req,res){
   return json(res,200,{link:'https://t.me/TrynkaGameBot?startapp=ref_'+me,invited:rows.length,rewarded:rows.filter(x=>x.rewarded_at).length,bonusChips:rows.filter(x=>x.rewarded_at).length*50});
  }catch(e){return json(res,400,{error:'Реферальні дані тимчасово недоступні'})}
 }
-const gameApi = createGameApi({ seats, stakes, validate: validateTelegram, readPayload, json, adminId: ADMIN_TELEGRAM_ID });
-const gameTicker=setInterval(()=>{cleanup();gameApi.tick();},500);
+const gameApi = createGameApi({ seats, stakes, validate: validateTelegram, readPayload, json, adminId: ADMIN_TELEGRAM_ID,training:true });
+let queue=Promise.resolve(),loaded=false,revision=0,committed=null,ticking=false;
+const stateUrl='/rest/v1/telegram_training_state?id=eq.1';
+async function ensureState(){
+ if(loaded)return;
+ const rows=await sb(stateUrl+'&select=revision,payload');
+ if(!Array.isArray(rows)||rows.length!==1)throw Error('Training state missing');
+ revision=Number(rows[0].revision);
+ gameApi.restore(rows[0].payload);committed=JSON.stringify(gameApi.snapshot());loaded=true;
+}
+async function persistState(){
+ const next=JSON.stringify(gameApi.snapshot());
+ if(next===committed)return;
+ const rows=await sb(stateUrl+'&revision=eq.'+revision,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({revision:revision+1,payload:JSON.parse(next),updated_at:new Date().toISOString()})});
+ if(!Array.isArray(rows)||rows.length!==1)throw Error('Training state conflict');
+ revision++;committed=next;
+}
+function durable(task){
+ const run=queue.then(async()=>{
+  try{await ensureState();const value=await task();await persistState();return value;}
+  catch(e){loaded=false;if(committed!==null)gameApi.restore(JSON.parse(committed));throw e;}
+ });
+ queue=run.catch(()=>{});return run;
+}
+async function durableApi(req,res,handler){
+ try{
+  // Read the bounded request outside the mutation queue, then replay it to the handler.
+  const data=await readPayload(req);
+  const replay={body:data,async *[Symbol.asyncIterator](){yield JSON.stringify(data)}};
+  const result=await durable(async()=>{let captured;await handler(replay,{capture:(code,body)=>{captured={code,body}}});if(!captured)throw Error('Missing response');return captured;});
+  return json(res,result.code,result.body);
+ }catch(e){console.warn('Training request:',String(e.message||e).slice(0,120));return json(res,503,{error:'Ігрове сховище тимчасово недоступне. Спробуйте ще раз.'});}
+}
+const gameTicker=setInterval(()=>{
+ if(ticking)return;ticking=true;
+ durable(()=>{cleanup();gameApi.tick()}).catch(e=>console.warn('Training tick:',String(e.message||e).slice(0,120))).finally(()=>{ticking=false});
+},500);
 gameTicker.unref();
 const chatApi = createChatApi({ readPayload, json, validate: validateTelegram, sb, adminId: ADMIN_TELEGRAM_ID });
 http.createServer(async (req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
-  if(req.url?.split('?')[0] === '/health') { res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({ok:true,app:'trynka-telegram',mode:'virtual-training',version:136})); }
+  if(req.url?.split('?')[0] === '/health') { res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({ok:true,app:'trynka-telegram',mode:'virtual-training',version:137,storageReady:loaded})); }
   if(req.url?.split('?')[0] === '/api/telegram-auth' && req.method === 'POST') return telegramAuth(req,res);
   if(req.url?.split('?')[0] === '/api/account' && req.method === 'POST') return accountInfo(req,res);
   if(req.url?.split('?')[0] === '/api/referrals' && req.method === 'POST') return referralApi(req,res);
   if(req.url?.split('?')[0] === '/api/admin' && req.method === 'POST') return adminApi(req,res);
-  if(req.url?.split('?')[0] === '/api/game' && req.method === 'POST') return gameApi(req,res);
+  if(req.url?.split('?')[0] === '/api/game' && req.method === 'POST') return durableApi(req,res,gameApi);
   if(req.url?.split('?')[0] === '/api/chat' && req.method === 'POST') return chatApi(req,res);
-  if(req.url?.split('?')[0] === '/api/tables' && req.method === 'GET') return json(res,200,{tables:counts()});
-  if(req.url?.split('?')[0] === '/api/table-presence' && req.method === 'POST') return tablePresence(req,res);
+  if(req.url?.split('?')[0] === '/api/tables' && req.method === 'GET') {try{const tables=await durable(()=>counts());return json(res,200,{tables});}catch{return json(res,503,{error:'Сховище тимчасово недоступне'});}}
+  if(req.url?.split('?')[0] === '/api/table-presence' && req.method === 'POST') return durableApi(req,res,tablePresence);
   if(req.method !== 'GET' && req.method !== 'HEAD'){res.writeHead(405);return res.end();}
   let pathname;
   try { pathname = decodeURIComponent(new URL(req.url,'http://localhost').pathname); } catch {res.writeHead(400);return res.end();}
