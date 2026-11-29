@@ -259,7 +259,7 @@ function historyKey(){return 'trynka-training-history:'+String(tg?.initDataUnsaf
 function getTrainingHistory(){try{const entries=JSON.parse(localStorage.getItem(historyKey())||'[]');return Array.isArray(entries)?entries.slice(0,20):[]}catch{return []}}
 window.trynkaRecordRound=function(state){
  if(!state||state.status!=='finished')return;
- const own=(state.players||[]).find(p=>Number(p.seat)===Number(mySeat)&&Array.isArray(p.cards));
+ const own=(state.players||[]).find(p=>p.isMe===true&&Array.isArray(p.cards));
  if(!own)return;
  const key=state.table+':'+state.roundId+':'+state.finishedAt;
  const records=getTrainingHistory();if(records.some(r=>r.key===key))return;
@@ -333,4 +333,4 @@ async function showReferrals(){
 document.getElementById('referral-open').onclick=showReferrals;
 window.trynkaTelegramGameBridge = () => ({ table: currentTable, seat: mySeat });
 login();
-</script><script defer src="/telegram/game-client.js?v=136"></script><script defer src="/telegram/seat-bets-v135.js?v=135"></script><script defer src="/telegram/round-visuals-v133.js?v=136"></script><script defer src="/telegram/club-ui.js?v=4"></script><script defer src="/telegram/table-v123.js?v=127"></script></body></html>
+</script><script defer src="/telegram/game-client.js?v=136"></script><script defer src="/telegram/seat-bets-v135.js?v=135"></script><script defer src="/telegram/round-visuals-v133.js?v=136.1"></script><script defer src="/telegram/club-ui.js?v=4"></script><script defer src="/telegram/table-v123.js?v=127"></script></body></html>
